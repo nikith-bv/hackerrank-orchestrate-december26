@@ -83,6 +83,13 @@ class ReasoningTests(unittest.TestCase):
                 with self.subTest(case_id=case_id):
                     plan = complete_plan(repository.get_case(case_id), repository.dataset)
                     self.assertTrue(all(plan["guardrails"].values()))
+                    analyzed = [comparison for comparison in plan["comparisons_json"]
+                                if comparison["status"] == "analyzed"]
+                    if analyzed:
+                        self.assertIn(f"Completed comparison {analyzed[0]['comparison_id']}",
+                                      plan["rationale"])
+                    else:
+                        self.assertNotIn("Completed comparison", plan["rationale"])
 
 
 if __name__ == "__main__":

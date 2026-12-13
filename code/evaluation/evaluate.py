@@ -15,6 +15,8 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from evaluation.visual_verify import visual_claim
+
 DATASET = Path(__file__).resolve().parents[2] / "dataset"
 JSON_FIELDS = ("allocations_json", "decision_metrics_json",
                "creative_recommendations_json", "comparisons_json", "evidence_refs_json")
@@ -129,6 +131,7 @@ class RawEvaluator:
         with (self.dataset / requests_file).open(encoding="utf-8-sig", newline="") as stream:
             reader = csv.DictReader(stream)
             self.requests = {row["case_id"]: row for row in reader}
+        self.visual_results: dict[str, dict] = {}
 
     def close(self) -> None:
         for connection in self.connections.values():
@@ -556,6 +559,26 @@ class RawEvaluator:
 
         segment_map = {s["segment_report_id"]: s for s in data["segments"]}
         ad_map = {d["ad_id"]: d["ad"] for d in data["deliveries"] if d["ad"]}
+        def check_visual(rec: dict) -> None:
+            claim = visual_claim(rec, data, self.dataset)
+            result = self.visual_results.get(claim["claim_id"]) if claim else None
+            if result and (result.get("asset_sha256") != claim["asset_sha256"] or
+                           result.get("source_id") != claim["source_id"] or
+                           not result.get("response_id") or
+                           not isinstance(result.get("supporting_detail"), str) or
+                           not result["supporting_detail"].strip()):
+                result = None
+            if result and claim["served_window_ms"]:
+                seconds = result.get("frame_seconds")
+                window = claim["served_window_ms"]
+                if (not isinstance(seconds, (int, float)) or
+                        not window[0] / 1000 <= seconds <= window[1] / 1000):
+                    result = None
+            verdict = result.get("verdict") if result else "uncertain"
+            if verdict == "contradicted":
+                failures.append("creative:visual_claim_contradicted")
+            elif verdict != "verified":
+                warnings.append("creative:visual_detail_uncertain")
         for rec in plan["creative_recommendations_json"]:
             ad = ad_map.get(rec.get("ad_variant_id"))
             source = rec.get("source_id")
@@ -569,7 +592,7 @@ class RawEvaluator:
                 if not ad["media_path"] or not (self.dataset / ad["media_path"]).is_file():
                     failures.append("creative:missing_media")
                 else:
-                    warnings.append("creative:visual_detail_requires_human_review")
+                    check_visual(rec)
             elif source in segment_map:
                 segment = segment_map[source]
                 if not any(d["delivery_id"] == segment["delivery_id"] and d["ad_id"] == ad["ad_id"]
@@ -585,7 +608,7 @@ class RawEvaluator:
                             abs(bounds[1] - end) > 0.02 or duration is None or end > duration + 0.05):
                         failures.append("creative:video_window")
                 if rec.get("observed_detail"):
-                    warnings.append("creative:visual_detail_requires_human_review")
+                    check_visual(rec)
         steps.append("creative:source_and_media_check")
         return self._result(case_id, failures, warnings, steps)
 

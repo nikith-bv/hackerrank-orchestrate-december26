@@ -93,9 +93,10 @@ def _rationale(pack: dict, decision: dict, comparisons: list[dict]) -> str:
         text += (f" Leave ${decision['unallocated_budget_usd']:.2f} of the "
                  f"${request['budget_usd']:.2f} rollout budget unallocated; "
                  "the remaining options are capped, closed, awaiting review, unapproved, or outside the client limit.")
-    if comparisons:
-        first = comparisons[0]
-        text += (f" Completed comparison {first['comparison_id']} uses both arms; "
+    completed = next((comparison for comparison in comparisons
+                      if comparison["status"] == "analyzed"), None)
+    if completed:
+        text += (f" Completed comparison {completed['comparison_id']} uses both arms; "
                  "the result is detailed in comparisons_json.")
     return text
 

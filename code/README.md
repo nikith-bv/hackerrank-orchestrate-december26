@@ -87,9 +87,7 @@ python -m unittest discover -s code -p "test_*.py" -q
 For programmatic use, call `complete_plan(pack, repository.dataset)` after
 `EvidenceRepository.get_case(case_id)`. The returned object contains the seven
 published output fields and `case_id`, plus internal `guardrails`,
-`decision_core`, and `needs_visual_review`. The next step is the CSV writer.
-The writer must serialize only published fields, follow
-`dataset/output_json.md`, and rerun the agent to create root `output.csv`.
+`decision_core`, and `needs_visual_review`.
 
 ## Step 4: independent evaluator
 
@@ -111,7 +109,7 @@ python code/evaluation/main.py --report code/evaluation/evaluation.md
 python -m unittest discover -s code -p "test_*.py" -q
 ```
 
-After Step 5 generates root `output.csv`, evaluate those actual CSV rows with:
+To evaluate an existing root `output.csv` separately, run:
 
 ```text
 python code/evaluation/main.py --output output.csv --report code/evaluation/evaluation.md
@@ -122,6 +120,60 @@ Pass `--events <runtime-model-calls.jsonl>` to `usage.py` when the runtime uses
 models. Each JSONL event needs `provider`, `model`, `input_tokens`,
 `output_tokens`, and `cost_usd`. The current deterministic runtime makes zero
 model calls; manual creative inspection during development is outside runtime
-usage. The evaluator flags visual descriptions for separate human review because
-media existence and an agent-authored observation are not independent visual
-verification. The final report must be regenerated from the Step 5 run.
+usage. Without API verification, the evaluator leaves visual claims at WARN.
+
+To independently verify those claims in Step 4, install `requirements.txt`,
+set `OPENAI_API_KEY` in the environment, and run:
+
+```text
+python code/evaluation/main.py --vision-api --report code/evaluation/evaluation.md
+```
+
+The evaluator extracts claims from the Step 3 plans, reopens each raw image or
+served video window, and classifies the claim as `verified`, `contradicted`, or
+`uncertain`. Verified claims can PASS; contradictions FAIL; unresolved claims
+remain WARN. The API cache is keyed by asset hash and claim. Claim records,
+model-call events, and visual verdicts go under `media-review/evaluator-runs/`;
+`evaluation/usage_report.md` records tokens and estimated cost for that
+evaluator run. Step 3 generates rationales for completed comparisons only when
+an analyzed comparison exists; proposed tests remain in `comparisons_json`.
+
+## Step 5: scored run and submission gate
+
+From the repository root, install the dependency, set `OPENAI_API_KEY` in the
+environment, and run one command to generate all 500 plans through
+`complete_plan`, write root `output.csv`, and independently evaluate that exact
+file with Step 4's visual API:
+
+```text
+python -m pip install -r code/requirements.txt
+python code/run.py
+```
+
+The command validates the published CSV header, JSON fields, and case coverage.
+It writes a unique run directory under `media-review/full-runs/` with a manifest,
+visual claims and verdicts, model-call events, and one scored trace per case.
+`code/evaluation/evaluation.md` contains the per-case verdicts, while
+`code/evaluation/usage_report.md` reports the calls, tokens, and estimated cost
+of this same run. Both reports include the CSV SHA-256. An empty CSV field or
+missing case fails validation; a FAIL, WARN, or known malformed rationale
+stops the release gate after preserving diagnostic artifacts. Do not edit CSV
+rows to clear a blocker.
+
+After a clean run, use its printed run directory to stage and verify `code.zip`:
+
+```text
+python code/package.py --run-dir media-review/full-runs/RUN_ID
+```
+
+The packager checks the output hash, report linkage, and 500 trace IDs, and
+excludes datasets, caches, and credentials. Once the coding session is closed,
+export its completed trace under `agent-trace/codex/` as described in
+`agent_trace_instructions.md`; then use `--agent-trace-dir agent-trace` to build
+`agent-trace.zip` and `chat_transcript.zip`.
+
+For an offline development check, `python code/run.py --vision-results
+PATH_TO_VISUAL_VERDICTS` reuses a matching verdict file and records zero model
+calls for that replay. Replay mode cannot pass the submission packaging gate.
+The live visual API may return a different classification on a later run and
+incurs the model costs reported from its actual calls.
