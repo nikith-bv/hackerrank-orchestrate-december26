@@ -12,6 +12,7 @@ import re
 import sqlite3
 import struct
 from collections import defaultdict
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -114,6 +115,64 @@ def _video_bounds(value: object) -> tuple[float, float] | None:
         return None
     return (60 * int(found.group(1)) + float(found.group(2)),
             60 * int(found.group(3)) + float(found.group(4)))
+
+
+def _named_date(text: str, year: str) -> date | None:
+    terms = ("January|February|March|April|May|June|July|August|September|October|November|December")
+    match = re.search(rf"\b(?:20\d\d-\d\d-\d\d|(?:{terms}) \d{{1,2}})\b", text, re.I)
+    if not match:
+        return None
+    value = match[0]
+    return date.fromisoformat(value) if "-" in value else datetime.strptime(f"{value} {year}", "%B %d %Y").date()
+
+
+def _readout_date(request: dict) -> date | None:
+    return _named_date(request["question"], request["as_of"][:4]) or (
+        date.fromisoformat(request["decision_deadline"]) if request["decision_deadline"] else None
+    )
+
+
+def _expected_signed_slots(note: str, request: dict, balance: Decimal) -> dict[str, dict]:
+    """Reconstruct timing and pricing from the raw note and the CSV balance."""
+    start = _named_date(note, request["as_of"][:4])
+    deadline = _readout_date(request)
+    review = re.search(r"allow (\w+)(?: more)? days? after delivery", note, re.I)[1].lower()
+    review_days = int(review) if review.isdecimal() else {"one": 1, "two": 2, "three": 3}[review]
+    quotes = re.split(r"\b(Standard|Accelerated) costs ", note, flags=re.I)
+    terms = {}
+    if len(quotes) > 1:
+        for name, section in zip(quotes[1::2], quotes[2::2]):
+            cost = _decimal(re.match(r"\$([\d.]+) total", section)[1])
+            required = int(re.search(r"\bneeds (\d+)", section)[1])
+            inventory = int(re.search(r"\bhas (\d+)", section)[1])
+            per_day = int(re.search(r"\b(\d+) per arm per day", section)[1])
+            terms[name.lower()] = cost, required, inventory, per_day
+    else:
+        arm = _decimal(re.search(r"\$([\d.]+) (?:for each|per) arm", note)[1])
+        fee = re.search(r"setup is \$([\d.]+) once", note, re.I)
+        cost = arm + arm + (_decimal(fee[1]) if fee else Decimal(0))
+        required = int(re.search(r"\b(?:book|takes) (\d+)", note, re.I)[1])
+        inventory = int(re.search(r"(\d+) available per arm", note, re.I)[1])
+        per_day = int(re.search(r"(\d+) (?:per arm each day|assigned per arm per day)", note, re.I)[1])
+        terms["single"] = cost, required, inventory, per_day
+    slots = {}
+    for name, (cost, required, inventory, per_day) in terms.items():
+        full_days, remainder = divmod(required, per_day)
+        days = full_days + bool(remainder)
+        result = start + timedelta(days=days + review_days)
+        slots[name] = {"estimated_cost_usd": cost, "required_per_arm": required,
+                       "available_per_arm": inventory, "delivery_days": days,
+                       "review_days": review_days, "result_date": result.isoformat(),
+                       "fits_budget": balance >= cost, "fits_inventory": inventory >= required,
+                       "fits_deadline": result <= deadline if deadline else None}
+    return slots
+
+
+def _matches_schedule(actual: dict, expected: dict) -> bool:
+    return all((_near(actual.get(key), value, "0.001") if key == "estimated_cost_usd"
+                else actual.get(key) is value if isinstance(value, (bool, type(None)))
+                else type(actual.get(key)) is type(value) and actual[key] == value)
+               for key, value in expected.items())
 
 
 class RawEvaluator:
@@ -235,9 +294,48 @@ class RawEvaluator:
             changes.add("arm spend")
         return changes
 
-    def _ranking_warning(self, data: dict, allocations: list[dict]) -> bool:
-        """Flag an obvious dominated choice; signed creative/booking cases need review."""
-        if not allocations:
+    @staticmethod
+    def _approved_ceiling(scope: dict | None, limit: dict | None, metric: dict) -> Decimal:
+        approved = [_decimal(row["max_spend_usd"]) for row in (scope, limit)
+                    if row and row["max_spend_usd"] is not None]
+        if not approved:
+            return Decimal(0)
+        if limit and limit["remaining_capacity"] is not None:
+            approved.append(metric["spend"] / metric["outcomes"] * limit["remaining_capacity"]
+                            if metric["outcomes"] else Decimal(0))
+        return min(approved)
+
+    def _supported_candidates(self, data: dict, pair_metrics: dict) -> dict:
+        request = data["request"]
+        threshold = re.search(r"Require at least (\d+) confirmed outcomes", request["question"], re.I)
+        minimum = int(threshold.group(1)) if threshold else 1
+        candidates = {}
+        for scope in data["scopes"]:
+            if not scope["eligible"]:
+                continue
+            scope_id = scope["scope_id"]
+            for ad_id in {d["ad_id"] for d in data["deliveries"] if d["scope_id"] == scope_id}:
+                pair = (scope_id, ad_id)
+                metric = pair_metrics.get(pair) or self._metric(data, *pair)
+                if (metric["primary"] is None or metric["meets"] is not True or
+                        metric["outcomes"] < minimum or metric["spend"] <= 0):
+                    continue
+                ad = metric["cohort"][0]["ad"]
+                if not ad or ad["ad_source"] != "campaign" or ad["campaign_id"] != request["campaign_id"]:
+                    continue
+                cap = self._approved_ceiling(scope, data["limits"].get(pair), metric)
+                if cap <= 0:
+                    continue
+                score = (metric["primary"] / metric["spend"] if request["objective"] == "net_value"
+                         else Decimal(metric["outcomes"]) / metric["spend"])
+                if request["objective"] == "net_value" and score <= 0:
+                    continue
+                candidates[pair] = (score, cap)
+        return candidates
+
+    def _ranking_warning(self, data: dict, candidates: dict, pair_spend: dict) -> bool:
+        """Flag an obvious dominated choice when specific terms need no review."""
+        if not pair_spend:
             return False
         question = data["request"]["question"].lower()
         if any(term in question for term in ("approval", "approved", "production", "full-budget alternatives",
@@ -246,41 +344,11 @@ class RawEvaluator:
                                                             "must", "indivisible booking"))
             for limit in data["limits"].values()):
             return False
-        request = data["request"]
-        threshold = re.search(r"Require at least (\d+) confirmed outcomes", request["question"], re.I)
-        minimum = int(threshold.group(1)) if threshold else 0
-        candidates = {}
-        for scope in data["scopes"]:
-            if not scope["eligible"] or not scope["max_spend_usd"]:
-                continue
-            scope_id = scope["scope_id"]
-            for ad_id in {d["ad_id"] for d in data["deliveries"] if d["scope_id"] == scope_id}:
-                metric = self._metric(data, scope_id, ad_id)
-                if (metric["primary"] is None or metric["meets"] is not True or
-                        metric["outcomes"] < minimum or metric["spend"] <= 0):
-                    continue
-                ad = metric["cohort"][0]["ad"]
-                if not ad or ad["ad_source"] != "campaign" or ad["campaign_id"] != request["campaign_id"]:
-                    continue
-                limit = data["limits"].get((scope_id, ad_id))
-                cap = _decimal(scope["max_spend_usd"])
-                if limit:
-                    cap = min(cap, _decimal(limit["max_spend_usd"]))
-                    if limit["remaining_capacity"] is not None:
-                        cap = min(cap, metric["spend"] / metric["outcomes"] * limit["remaining_capacity"])
-                if cap <= 0:
-                    continue
-                score = (metric["primary"] / metric["spend"] if request["objective"] == "net_value"
-                         else Decimal(metric["outcomes"]) / metric["spend"])
-                if request["objective"] == "net_value" and score <= 0:
-                    continue
-                candidates[(scope_id, ad_id)] = score
         if not candidates:
             return False
-        funded = {(line["scope"]["scope_id"], line["ad_variant_id"]) for line in allocations
-                  if isinstance(line.get("scope"), dict) and "scope_id" in line["scope"]}
-        funded_scores = [score for pair, score in candidates.items() if pair in funded]
-        return bool(funded_scores and max(candidates.values()) > max(funded_scores) + Decimal("0.000001"))
+        funded_scores = [score for pair, (score, _) in candidates.items() if pair in pair_spend]
+        return bool(funded_scores and max(score for score, _ in candidates.values()) >
+                    max(funded_scores) + Decimal("0.000001"))
 
     @staticmethod
     def _metric(data: dict, scope_id: str, ad_id: str) -> dict:
@@ -427,14 +495,10 @@ class RawEvaluator:
                 failures.append("decision:nonpositive_allocation")
             if expected["meets"] is not True or expected["primary"] is None:
                 failures.append("decision:unconfirmed_or_secondary_breach")
-            cap = _decimal(scope["max_spend_usd"] or 0) if scope else Decimal(0)
             limit = data["limits"].get((scope_id, ad_id))
-            if limit:
-                cap = min(cap, _decimal(limit["max_spend_usd"]))
-                if limit["remaining_capacity"] is not None and expected["outcomes"]:
-                    cap = min(cap, expected["spend"] / expected["outcomes"] * limit["remaining_capacity"])
-                if "indivisible booking" in limit["reason"].lower() and amount != _decimal(limit["max_spend_usd"]):
-                    failures.append("decision:indivisible_booking")
+            cap = self._approved_ceiling(scope, limit, expected)
+            if limit and "indivisible booking" in limit["reason"].lower() and amount != _decimal(limit["max_spend_usd"]):
+                failures.append("decision:indivisible_booking")
             if pair_spend[(scope_id, ad_id)] > cap + Decimal("0.001"):
                 failures.append("decision:pair_cap")
             cohort_ids = {d["delivery_id"] for d in expected["cohort"]}
@@ -446,13 +510,24 @@ class RawEvaluator:
                 failures.append("evidence:funded_pair_uncited")
             elif not outcome_refs.issubset(refs) or not secondary_refs.issubset(refs):
                 warnings.append("evidence:partial_funded_trace")
-        if any(amount > _decimal(scope_map[scope_id]["max_spend_usd"] or 0)
-               for scope_id, amount in scope_spend.items() if scope_id in scope_map):
+        if any(amount > _decimal(scope_map[scope_id]["max_spend_usd"])
+               for scope_id, amount in scope_spend.items()
+               if scope_id in scope_map and scope_map[scope_id]["max_spend_usd"] is not None):
             failures.append("decision:scope_cap")
         if total < 0 or unallocated < 0 or total + unallocated != _decimal(request["budget_usd"]):
             failures.append("decision:budget_reconciliation")
-        if not any(code.startswith("decision:") for code in failures) and self._ranking_warning(data, plan["allocations_json"]):
-            warnings.append("decision:better_supported_pair_unfunded")
+        if not any(code.startswith("decision:") for code in failures):
+            candidates = self._supported_candidates(data, pair_metrics)
+            if self._ranking_warning(data, candidates, pair_spend):
+                warnings.append("decision:better_supported_pair_unfunded")
+            named_ads = set(re.findall(r"\bad_\d+\b", plan["rationale"]))
+            if unallocated > 0 and any(
+                ad_id not in named_ads and cap - pair_spend[(scope_id, ad_id)] >= Decimal("0.01")
+                and (scope_map[scope_id]["max_spend_usd"] is None or
+                     scope_spend[scope_id] < _decimal(scope_map[scope_id]["max_spend_usd"]))
+                for (scope_id, ad_id), (_, cap) in candidates.items()
+            ):
+                warnings.append("decision:idle_budget_unexplained")
         steps.append("decision:raw_scope_caps_budget_secondary")
 
         memberships = defaultdict(lambda: defaultdict(list))
@@ -515,9 +590,40 @@ class RawEvaluator:
                     failures.append("reasoning:false_element_attribution")
         steps.append("reasoning:raw_comparison_arms")
 
-        for comparison in plan["comparisons_json"]:
-            if comparison.get("status") != "proposed":
+        proposals = [comparison for comparison in plan["comparisons_json"]
+                     if comparison.get("status") == "proposed"]
+        for (scope_id, _), limit in data["limits"].items():
+            if not scope_map[scope_id]["eligible"] or "compute the result date" not in limit["reason"].lower():
                 continue
+            expected_slots = _expected_signed_slots(limit["reason"], request, unallocated)
+            matching = [p for p in proposals if limit["limit_id"] in p.get("source_ids", [])]
+            if len(matching) != 1 or limit["limit_id"] not in refs:
+                failures.append("reasoning:missing_signed_test_feasibility")
+                continue
+            proposal = matching[0]
+            if "single" in expected_slots:
+                if not _matches_schedule(proposal, expected_slots["single"]):
+                    failures.append("reasoning:signed_test_feasibility")
+            else:
+                for slot in expected_slots.values():
+                    slot["feasible"] = slot["fits_budget"] and slot["fits_inventory"] and slot["fits_deadline"] is not False
+                actual = proposal.get("slots")
+                if not isinstance(actual, list) or len(actual) != len(expected_slots) or not all(
+                    isinstance(slot, dict) and slot.get("name") in expected_slots
+                    and _matches_schedule(slot, expected_slots[slot["name"]]) for slot in actual
+                ) or {slot["name"] for slot in actual} != expected_slots.keys():
+                    failures.append("reasoning:signed_test_feasibility")
+                order = sorted(expected_slots, key=lambda name: (-expected_slots[name]["required_per_arm"],
+                                                                 expected_slots[name]["estimated_cost_usd"]))
+                selected = next((name for name in order if expected_slots[name]["feasible"]), None)
+                reference = selected or order[0]
+                totals = {key: expected_slots[reference][key] for key in (
+                    "estimated_cost_usd", "result_date", "fits_budget", "fits_deadline", "fits_inventory"
+                )}
+                if proposal.get("selected_slot") != selected or not _matches_schedule(proposal, totals):
+                    failures.append("reasoning:signed_test_feasibility")
+        deadline = _readout_date(request) if any(p.get("result_date") for p in proposals) else None
+        for comparison in proposals:
             if any(source_id not in data["refs"] for source_id in comparison.get("source_ids", [])):
                 failures.append("evidence:test_source_unknown")
             varied = comparison.get("varied")
@@ -552,8 +658,8 @@ class RawEvaluator:
                 fits = _decimal(comparison["estimated_cost_usd"]) <= unallocated
                 if comparison.get("fits_budget") is not fits or not _near(comparison.get("available_for_test_usd"), unallocated):
                     failures.append("reasoning:test_budget")
-            if comparison.get("result_date") and request["decision_deadline"]:
-                if comparison.get("fits_deadline") is not (comparison["result_date"] <= request["decision_deadline"]):
+            if comparison.get("result_date") and deadline:
+                if comparison.get("fits_deadline") is not (comparison["result_date"] <= deadline.isoformat()):
                     failures.append("reasoning:test_timing")
         steps.append("reasoning:test_feasibility")
 

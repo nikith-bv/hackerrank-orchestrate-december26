@@ -129,15 +129,21 @@ def build_candidates(pack: dict) -> list[dict]:
             else:
                 raise ValueError(f"{request['case_id']}: unsupported objective {primary}")
 
-            cap = money(scope["max_spend_usd"]) if scope["max_spend_usd"] is not None else Decimal("0")
+            ceilings = [money(value) for value in (
+                scope["max_spend_usd"], limit["max_spend_usd"] if limit else None
+            ) if value is not None]
+            cap = min(ceilings, default=Decimal("0"))
             if limit:
-                cap = min(cap, money(limit["max_spend_usd"]))
                 if limit["remaining_capacity"] is not None:
                     cap = min(cap, money(cost * limit["remaining_capacity"]) if cost is not None else Decimal("0"))
             reasons = []
             ad = deliveries[0]["ad"]
-            if not scope["eligible"] or cap <= 0:
-                reasons.append("scope_ineligible_or_closed")
+            if not scope["eligible"]:
+                reasons.append("scope_ineligible")
+            if not ceilings:
+                reasons.append("no_approved_spend_ceiling")
+            elif cap <= 0:
+                reasons.append("no_spend_headroom")
             if not ad or ad["ad_source"] != "campaign" or ad["campaign_id"] != request["campaign_id"]:
                 reasons.append("not_client_campaign_ad")
             if outcome_status != "confirmed" or outcomes <= 0 or confirmed_spend <= 0:
@@ -196,7 +202,8 @@ def allocate(pack: dict, candidates: list[dict] | None = None) -> dict:
     candidates = build_candidates(pack) if candidates is None else candidates
     budget = money(request["budget_usd"])
     remaining = budget
-    scope_caps = {s["scope_id"]: money(s["max_spend_usd"] or 0) for s in pack["scopes"]}
+    scope_caps = {s["scope_id"]: money(s["max_spend_usd"]) if s["max_spend_usd"] is not None
+                  else budget for s in pack["scopes"]}
     minimum = _minimum_outcomes(request["question"])
     available = [c for c in candidates if c["fundable"] and c["confirmed_outcomes"] >= minimum]
     available.sort(key=lambda c: (-c["score"], c["scope_id"], c["ad_variant_id"]))
@@ -207,6 +214,8 @@ def allocate(pack: dict, candidates: list[dict] | None = None) -> dict:
         # and net contribution at the reservation price, then book at most one.
         ranked = []
         for c in available:
+            if indivisible and c["indivisible_booking_usd"] is None:
+                continue
             price = (money(c["indivisible_booking_usd"])
                      if indivisible and c["indivisible_booking_usd"] is not None
                      else min(money(c["cap_usd"]), scope_caps[c["scope_id"]]))
@@ -216,6 +225,7 @@ def allocate(pack: dict, candidates: list[dict] | None = None) -> dict:
             projected = math.floor(float(price) * c["confirmed_outcomes"] / c["historical_spend_usd"])
             unit = c["unit_contribution_usd"]
             net = Decimal(projected) * Decimal(str(unit)) - price if unit is not None else Decimal("-Infinity")
+            c["booking_price_usd"] = _as_number(price)
             c["projected_outcomes_at_cap"] = projected
             c["projected_net_value_at_cap_usd"] = _as_number(net) if net.is_finite() else None
             if request["objective"] == "net_value":
@@ -287,8 +297,11 @@ def check_guardrails(pack: dict, plan: dict) -> dict[str, bool]:
             caps_ok = False
         if candidate is None or candidate["secondary"]["meets_limit"] is not True:
             secondary_ok = False
+    budget = money(request["budget_usd"])
     for scope_id, amount in spent_by_scope.items():
-        if scope_id not in scopes or amount > money(scopes[scope_id]["max_spend_usd"] or 0):
+        scope = scopes.get(scope_id)
+        if scope is None or amount > (money(scope["max_spend_usd"])
+                                      if scope["max_spend_usd"] is not None else budget):
             caps_ok = False
     indivisible = any(c["indivisible_booking_usd"] is not None for c in candidates.values())
     if (_is_full_reservation(request["question"]) or indivisible) and len(plan["allocations"]) > 1:
@@ -301,7 +314,7 @@ def check_guardrails(pack: dict, plan: dict) -> dict[str, bool]:
                 caps_ok = False
     balance = money(plan["unallocated_budget_usd"])
     return {"G1_cutoff": cutoff_ok, "G2_eligibility": eligibility_ok,
-            "G3_caps": caps_ok, "G4_budget": total + balance == money(request["budget_usd"])
+            "G3_caps": caps_ok, "G4_budget": total + balance == budget
             and total >= 0 and balance >= 0, "G5_secondary": secondary_ok}
 
 

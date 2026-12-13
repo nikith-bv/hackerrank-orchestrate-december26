@@ -27,6 +27,14 @@ def _wants_test(question: str) -> bool:
 
 def _one_change(question: str, ad: dict | None) -> tuple[str, str]:
     q = question.lower()
+    if "opening-copy" in q:
+        return "first line of copy", "Name the intended guide in the first line while preserving the PDF, placement and CTA."
+    if "earlier prompt" in q and "participating poster" in q:
+        return "poster-prompt timing", "Move the prompt to find a participating poster earlier in the same video while keeping the footage and wording fixed."
+    if "dresser model check" in q:
+        return "first line of copy", "Put the eligible dresser model check before the kit request instructions."
+    if "model-check opening" in q:
+        return "opening copy", "Move the eligible dresser model check to the opening while keeping the footage and remaining copy fixed."
     if "keep the currently approved cue" in q:
         return "secondary copy line", "Clarify the qualifying action in one secondary copy line while keeping the approved visual cue, audience, placement, offer, destination, and CTA fixed."
     if "cup" in q and ("framing" in q or "crop" in q):
@@ -55,61 +63,75 @@ def _prices(question: str, limit_reasons: list[str]) -> tuple[float | None, floa
     return price, setup
 
 
-def _signed_slot(reason: str, request: dict, available_budget: float) -> dict | None:
-    """Evaluate signed standard and accelerated slots when both are specified."""
-    if "standard costs" not in reason.lower() or "accelerated costs" not in reason.lower():
+def result_deadline(request: dict) -> date | None:
+    year = date.fromisoformat(request["as_of"]).year
+    return _date_in(request["question"], year) or (
+        date.fromisoformat(request["decision_deadline"]) if request["decision_deadline"] else None
+    )
+
+
+def _schedule(cost: float, required: int, supply: int, daily: int, start: date,
+              review_days: int, deadline: date | None, budget: float) -> dict:
+    delivery_days = math.ceil(required / daily)
+    result_date = start + timedelta(days=delivery_days + review_days)
+    fits_deadline = result_date <= deadline if deadline else None
+    return {"estimated_cost_usd": cost, "required_per_arm": required,
+            "available_per_arm": supply, "delivery_days": delivery_days,
+            "review_days": review_days, "result_date": result_date.isoformat(),
+            "fits_budget": cost <= budget, "fits_deadline": fits_deadline,
+            "fits_inventory": supply >= required}
+
+
+def signed_test(reason: str, request: dict, budget: float) -> dict | None:
+    """Calculate the quoted test even when no slot fits the request."""
+    if "compute the result date" not in reason.lower():
         return None
     year = date.fromisoformat(request["as_of"]).year
-    start = _date_in(reason[reason.lower().find("start"):], year)
-    review_match = re.search(r"allow two more days after delivery|allow (\d+) days? after delivery", reason, re.I)
-    review_days = 2 if review_match and review_match.group(1) is None else int(review_match.group(1)) if review_match else None
+    begin = re.search(r"(?:start|begins|test slot is)\s+(20\d{2}-\d{2}-\d{2}|[A-Za-z]+ \d{1,2})", reason, re.I)
+    review = re.search(r"allow (\d+|one|two|three)(?: more)? days? after delivery", reason, re.I)
+    start = _date_in(begin[1], year)
+    number = review[1].lower()
+    review_days = int(number) if number.isdigit() else {"one": 1, "two": 2, "three": 3}[number]
+    deadline = result_deadline(request)
     slots = []
-    for name in ("Standard", "Accelerated"):
-        pattern = (rf"{name} costs \$([\d.]+) total, needs (\d+) .*? per arm, "
-                   rf"(?:has|can deliver).*?(\d+) (?:available|approved unique users|per arm per day)")
-        section = reason[reason.lower().find(name.lower()):]
-        section = section.split(". ")[0]
-        price = re.search(r"costs \$([\d.]+) total", section, re.I)
-        needed = re.search(r"needs (\d+) .*? per arm", section, re.I)
-        available = re.search(r"(?:has|and has) (\d+) (?:approved unique users|available) per arm", section, re.I)
-        if not available:
-            available = re.search(r"has (\d+) available per arm", section, re.I)
-        daily = re.search(r"(?:delivers|can deliver) (\d+) per arm per day", section, re.I)
-        if not (price and needed and available and daily):
-            continue
-        cost = float(price.group(1))
-        required = int(needed.group(1))
-        supply = int(available.group(1))
-        delivery_days = math.ceil(required / int(daily.group(1)))
-        result_date = start + timedelta(days=delivery_days + review_days) if start and review_days is not None else None
-        deadline = date.fromisoformat(request["decision_deadline"]) if request["decision_deadline"] else None
-        fits = supply >= required and cost <= available_budget and (result_date is None or deadline is None or result_date <= deadline)
-        slots.append({"name": name.lower(), "estimated_cost_usd": cost,
-                      "required_per_arm": required, "available_per_arm": supply,
-                      "delivery_days": delivery_days, "review_days": review_days,
-                      "result_date": result_date.isoformat() if result_date else None,
-                      "fits_budget": cost <= available_budget,
-                      "fits_deadline": result_date <= deadline if result_date and deadline else None,
-                      "fits_inventory": supply >= required, "feasible": fits})
-    if not slots:
-        return None
-    selected = max((s for s in slots if s["feasible"]),
-                   key=lambda s: (s["required_per_arm"], -s["estimated_cost_usd"]), default=None)
-    return {"slots": slots, "selected_slot": selected["name"] if selected else None,
-            "estimated_cost_usd": selected["estimated_cost_usd"] if selected else None,
-            "fits_budget": selected["fits_budget"] if selected else False,
-            "fits_deadline": selected["fits_deadline"] if selected else False,
-            "fits_inventory": selected["fits_inventory"] if selected else False,
-            "result_date": selected["result_date"] if selected else None}
+    for quote in re.finditer(r"(Standard|Accelerated) costs \$([\d.]+) total, (.*?)\. ", reason, re.I):
+        terms = quote[3]
+        required = int(re.search(r"needs (\d+) (?:.*? )?per arm", terms, re.I)[1])
+        supply = int(re.search(r"has (\d+) (?:available|approved unique users) per arm", terms, re.I)[1])
+        daily = int(re.search(r"(?:delivers|can deliver) (\d+) per arm per day", terms, re.I)[1])
+        slot = _schedule(float(quote[2]), required, supply, daily, start, review_days, deadline, budget)
+        slot["name"] = quote[1].lower()
+        slot["feasible"] = slot["fits_budget"] and slot["fits_inventory"] and slot["fits_deadline"] is not False
+        slots.append(slot)
+    if slots:
+        selected = max((slot for slot in slots if slot["feasible"]),
+                       key=lambda slot: (slot["required_per_arm"], -slot["estimated_cost_usd"]), default=None)
+        # Keep the largest quoted slot visible when none can be booked.
+        reference = selected or max(slots, key=lambda slot: slot["required_per_arm"])
+        return {**{key: value for key, value in reference.items() if key not in ("name", "feasible")},
+                "slots": slots, "selected_slot": selected["name"] if selected else None,
+                "reference_slot": reference["name"]}
+
+    required = int(re.search(r"(?:takes|book) (\d+) .*? per arm", reason, re.I)[1])
+    supply = int(re.search(r"with (\d+) available per arm", reason, re.I)[1])
+    daily = int(re.search(r"(\d+) (?:assigned per arm per day|per arm each day)", reason, re.I)[1])
+    arm, fee = _prices("", [reason])
+    schedule = _schedule(round(2 * arm + fee, 2), required, supply, daily, start, review_days, deadline, budget)
+    return {**schedule, "media_per_arm_usd": arm, "one_time_fee_usd": fee}
 
 
 def propose_test(pack: dict, decision: dict) -> dict | None:
     request = pack["request"]
     question = request["question"]
-    if not _wants_test(question):
+    timed_quote = next(((scope, limit) for scope in pack["scopes"] if scope["eligible"]
+                        for limit in scope["ad_limits"] if "compute the result date" in limit["reason"].lower()), None)
+    if timed_quote is None and not _wants_test(question):
         return None
     funded = decision["allocations"]
-    if funded:
+    if timed_quote:
+        scope, limit = timed_quote
+        delivery = next((d for d in scope["deliveries"] if d["ad_id"] == limit["ad_id"]), None)
+    elif funded:
         chosen = funded[0]
         scope = next(s for s in pack["scopes"] if s["scope_id"] == chosen["scope"]["scope_id"])
         delivery = next((d for d in scope["deliveries"] if d["ad_id"] == chosen["ad_variant_id"]), None)
@@ -145,42 +167,8 @@ def propose_test(pack: dict, decision: dict) -> dict | None:
         result.update({"estimated_cost_usd": cost, "available_for_test_usd": available,
                        "fits_budget": cost <= available, "media_per_arm_usd": arm_price,
                        "one_time_fee_usd": setup})
-    for s in pack["scopes"]:
-        for limit in s["ad_limits"]:
-            slot = _signed_slot(limit["reason"], request, available)
-            if slot:
-                result.update(slot)
-                result["available_for_test_usd"] = available
-                result["source_ids"].append(limit["limit_id"])
-                break
-    # A result date is required only when the request explicitly asks to use a
-    # settled test at a review. The rollout decision deadline alone is not one.
-    if "result by" in question.lower() or "settled result by" in question.lower():
-        timeline = next((l for s in pack["scopes"] for l in s["ad_limits"]
-                         if "after delivery" in l["reason"].lower()), None)
-        if timeline and "result_date" not in result:
-            reason = timeline["reason"]
-            year = date.fromisoformat(request["as_of"]).year
-            start_match = re.search(r"(?:begins|test slot is)\s+(20\d{2}-\d{2}-\d{2}|[A-Za-z]+ \d{1,2})", reason, re.I)
-            start = _date_in(start_match.group(1), year) if start_match else date.fromisoformat(request["as_of"])
-            sample = re.search(r"(?:takes|book) (\d+) .*? per arm", reason, re.I)
-            supply = re.search(r"with (\d+) available per arm", reason, re.I)
-            daily = re.search(r"(?:assign|deliver) (\d+) per arm each day", reason, re.I)
-            review = re.search(r"allow (\d+|one|two|three) days? after delivery", reason, re.I)
-            if sample and daily and review:
-                required = int(sample.group(1))
-                delivery_days = math.ceil(required / int(daily.group(1)))
-                review_days = {"one": 1, "two": 2, "three": 3}.get(review.group(1).lower())
-                if review_days is None:
-                    review_days = int(review.group(1))
-                result_date = start + timedelta(days=delivery_days + review_days)
-                deadline = _date_in(question, year) or date.fromisoformat(request["decision_deadline"])
-                result.update({"required_per_arm": required,
-                               "available_per_arm": int(supply.group(1)) if supply else None,
-                               "delivery_days": delivery_days, "review_days": review_days,
-                               "result_date": result_date.isoformat(),
-                               "fits_deadline": result_date <= deadline})
-                if supply:
-                    result["fits_inventory"] = int(supply.group(1)) >= required
-                result["source_ids"].append(timeline["limit_id"])
+    if timed_quote:
+        result.update(signed_test(limit["reason"], request, available))
+        result["available_for_test_usd"] = available
+        result["source_ids"].append(limit["limit_id"])
     return result

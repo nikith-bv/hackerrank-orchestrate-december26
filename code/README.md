@@ -1,4 +1,4 @@
-`# Campaign allocation agent
+# Campaign allocation agent
 
 ## Step 1: evidence retrieval
 
@@ -46,7 +46,9 @@ and limit determine the pass or fail.
 
 The allocator ranks supported pairs by outcome yield per historical dollar, or
 by net contribution per dollar for a net-value request. It applies the shared
-scope cap, ad spend cap, capacity limit, and budget in cents. Explicit
+scope cap, ad spend cap, capacity limit, and budget in cents. A signed ad ceiling
+can authorize spend in a scope with an unset ceiling. A recorded $0 scope cap
+prevents spending. A placement with neither ceiling requires spend approval. Explicit
 full-budget alternatives are projected at their signed reservation prices and
 at most one positive-net-value booking is selected. Request-specific minimum
 confirmed-outcome thresholds are enforced. Remaining money stays unallocated.
@@ -70,8 +72,10 @@ decision rule, both-arm cost, available rollout balance, and result timing.
 
 `creative.py` checks exact catalog copy, inspected image observations, MP4
 duration, and served video windows. The inspected visual details are recorded in
-`media_observations.json`; a video observation is tied to a frame inside the
-cited segment. `approval.py` screens creative and production constraints before
+`media_observations.json` and come from manual review of the supplied assets.
+A video observation is tied to a frame inside the cited segment. The allocation
+agent makes no model calls. `approval.py` screens creative and production
+constraints using the supplied assets and signed requirements before
 allocation. `reasoning.py` combines these layers into an output-shaped plan and
 checks G6 evidence traceability, G7 comparison attribution, G8 test feasibility,
 and G9 creative citations, alongside the Step 2 guardrails.
@@ -96,7 +100,9 @@ read-only mode. It does not consume the agent's evidence pack or guardrail
 results. It independently checks cited IDs and cutoff dates, recomputes primary
 and secondary metrics, checks allocations against raw eligibility, caps, limits,
 and budget, verifies completed comparison arms and claims of isolated changes,
-and checks proposed-test arithmetic and timing. It also validates the published
+and reconstructs signed test pricing, availability, and delivery plus review
+timing from source records. It checks the request's readout date and flags
+unexplained idle budget when a supported ad has spend headroom. It also validates the published
 CSV header, JSON cell shapes, and case coverage. Results are PASS, WARN, or FAIL
 with failed checks and trace-step names.
 
@@ -118,9 +124,9 @@ python code/evaluation/usage.py --requests 500 --label "final full run" --output
 
 Pass `--events <runtime-model-calls.jsonl>` to `usage.py` when the runtime uses
 models. Each JSONL event needs `provider`, `model`, `input_tokens`,
-`output_tokens`, and `cost_usd`. The current deterministic runtime makes zero
-model calls; manual creative inspection during development is outside runtime
-usage. Without API verification, the evaluator leaves visual claims at WARN.
+`output_tokens`, and `cost_usd`. The `component` field identifies the agent or
+evaluator. The report shows zero planning calls and attributes live vision
+calls to the evaluator. Without API verification, visual claims receive WARN.
 
 To independently verify those claims in Step 4, install `requirements.txt`,
 set `OPENAI_API_KEY` in the environment, and run:

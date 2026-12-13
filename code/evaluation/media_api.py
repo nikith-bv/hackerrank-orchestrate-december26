@@ -43,7 +43,7 @@ def _record_usage(response, *, model: str, stage: str, path: Path,
     input_price, output_price = PRICES_PER_MILLION[model]
     cost = (Decimal(incoming) * input_price + Decimal(outgoing) * output_price) / 1_000_000
     event = {"timestamp": datetime.now(timezone.utc).isoformat(),
-             "provider": "openai", "model": model, "stage": stage,
+             "provider": "openai", "model": model, "component": "evaluator", "stage": stage,
              "asset_sha256": asset_hash(path), "response_id": response.id,
              "input_tokens": incoming, "output_tokens": outgoing,
              "cost_usd": str(cost)}

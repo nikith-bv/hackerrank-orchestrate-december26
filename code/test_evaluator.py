@@ -27,6 +27,40 @@ class EvaluatorTests(unittest.TestCase):
         self.assertEqual(len(verdicts), 37)
         self.assertNotIn("FAIL", [result["verdict"] for result in verdicts])
 
+    def test_signed_ad_ceiling_applies_when_scope_ceiling_is_unset(self):
+        with EvidenceRepository() as agent, RawEvaluator() as judge:
+            plan = complete_plan(agent.get_case("case_63"), agent.dataset)
+            self.assertEqual(plan["allocations_json"], [{"ad_variant_id": "ad_28",
+                "scope": {"scope_id": "scope_345"}, "allocation_usd": 131.0}])
+            self.assertEqual(plan["unallocated_budget_usd"], 14)
+            self.assertEqual(judge.evaluate(plan)["verdict"], "PASS")
+            plan.update(allocations_json=[], unallocated_budget_usd=145,
+                        rationale="Leave the budget unallocated.")
+            self.assertIn("decision:idle_budget_unexplained", judge.evaluate(plan)["warnings"])
+
+    def test_signed_test_uses_requested_deadline_and_requires_infeasible_quotes(self):
+        with EvidenceRepository() as agent, RawEvaluator() as judge:
+            for case_id, cost, result, deadline, budget in (
+                ("case_50", 50, "2026-01-31", True, True),
+                ("case_88", 50, "2026-01-31", True, False),
+                ("case_138", 46, "2026-12-13", True, True),
+                ("case_459", 28, "2026-02-26", False, True),
+            ):
+                with self.subTest(case_id=case_id):
+                    plan = complete_plan(agent.get_case(case_id), agent.dataset)
+                    proposal = next(c for c in plan["comparisons_json"] if c["status"] == "proposed")
+                    self.assertEqual((proposal["estimated_cost_usd"], proposal["result_date"],
+                                      proposal["fits_deadline"], proposal["fits_budget"]),
+                                     (cost, result, deadline, budget))
+                    self.assertFalse(judge.evaluate(plan)["failures"])
+                    if case_id == "case_459":
+                        self.assertIsNone(proposal["selected_slot"])
+                        self.assertFalse(proposal["slots"][1]["fits_inventory"])
+                    proposal["result_date"] = "2026-12-31"
+                    self.assertIn("reasoning:signed_test_feasibility", judge.evaluate(plan)["failures"])
+                    plan["comparisons_json"].remove(proposal)
+                    self.assertIn("reasoning:missing_signed_test_feasibility", judge.evaluate(plan)["failures"])
+
     def test_catches_future_citation_and_wrong_metric(self):
         with RawEvaluator(DATASET, "sample_marketing_requests.csv") as judge:
             future = copy.deepcopy(self.sample)

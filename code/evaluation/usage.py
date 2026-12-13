@@ -15,7 +15,8 @@ def aggregate(events: list[dict], requests: int) -> dict:
     models = defaultdict(lambda: {"calls": 0, "input_tokens": 0,
                                   "output_tokens": 0, "cost_usd": Decimal(0)})
     for event in events:
-        key = (event["provider"], event["model"])
+        key = (event.get("component", "evaluator" if event.get("stage", "").endswith("_verification")
+                    else "unspecified"), event["provider"], event["model"])
         row = models[key]
         incoming, outgoing = int(event["input_tokens"]), int(event["output_tokens"])
         cost = Decimal(str(event["cost_usd"]))
@@ -37,14 +38,15 @@ def write_report(summary: dict, path: Path, label: str) -> None:
     totals = summary["totals"]
     lines = ["# Runtime token and cost report", "", f"Run: {label}",
              f"Requests: {summary['requests']}", "",
-             "| Provider | Model | Calls | Input tokens | Output tokens | Estimated cost (USD) |",
-             "| --- | --- | ---: | ---: | ---: | ---: |"]
-    if not summary["models"]:
-        lines.append("| None | Deterministic runtime | 0 | 0 | 0 | 0.00 |")
-    else:
-        for (provider, model), usage in sorted(summary["models"].items()):
-            lines.append(f"| {provider} | {model} | {usage['calls']} | {usage['input_tokens']} | "
-                         f"{usage['output_tokens']} | {usage['cost_usd']:.6f} |")
+             "| Component | Provider | Model | Calls | Input tokens | Output tokens | Estimated cost (USD) |",
+             "| --- | --- | --- | ---: | ---: | ---: | ---: |"]
+    models = summary["models"]
+    for component in ("agent", "evaluator"):
+        if not any(key[0] == component for key in models):
+            lines.append(f"| {component} | None | None | 0 | 0 | 0 | 0.000000 |")
+    for (component, provider, model), usage in sorted(models.items()):
+        lines.append(f"| {component} | {provider} | {model} | {usage['calls']} | {usage['input_tokens']} | "
+                     f"{usage['output_tokens']} | {usage['cost_usd']:.6f} |")
     lines += ["", f"Total model calls: {totals['calls']}",
               f"Total input tokens: {totals['input_tokens']}",
               f"Total output tokens: {totals['output_tokens']}",
