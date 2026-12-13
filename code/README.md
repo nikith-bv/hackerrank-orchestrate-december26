@@ -137,6 +137,10 @@ model-call events, and visual verdicts go under `media-review/evaluator-runs/`;
 `evaluation/usage_report.md` records tokens and estimated cost for that
 evaluator run. Step 3 generates rationales for completed comparisons only when
 an analyzed comparison exists; proposed tests remain in `comparisons_json`.
+When a model name in a visual claim is present in the linked raw ad copy, Step 4
+records that catalog source separately and asks the media API to verify the
+remaining visible detail. The catalog never substitutes for proof of a scene,
+screen, or on-screen label.
 
 ## Step 5: scored run and submission gate
 

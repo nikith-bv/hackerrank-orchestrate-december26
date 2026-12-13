@@ -91,6 +91,19 @@ def run(dataset: Path, output: Path, run_dir: Path, evaluation_report: Path,
                        for claim in by_claim[claim_id]]
     write_report(results, evaluation_report, "scored output.csv", visual_findings)
     with evaluation_report.open("a", encoding="utf-8", newline="\n") as stream:
+        attributed = [claim for claim in claims if claim["catalog_attribution"]]
+        if attributed:
+            stream.write("\n## Catalog-backed visual claims\n\n")
+            stream.write("| Case ID | Catalog source | Model | Pixel hypothesis | API verdict |\n")
+            stream.write("| --- | --- | --- | --- | --- |\n")
+            verified_by_id = {row["claim_id"]: row for row in verified}
+            for claim in attributed:
+                for item in claim["catalog_attribution"]:
+                    cells = (claim["case_id"], item["source_id"], item["model"],
+                             claim["visual_hypothesis"],
+                             verified_by_id[claim["claim_id"]]["verdict"])
+                    stream.write("| " + " | ".join(str(value).replace("|", "\\|")
+                                                   for value in cells) + " |\n")
         stream.write(f"\nOutput SHA-256: {digest}\n")
     event_path = run_dir / "model_calls.jsonl"
     events = ([json.loads(line) for line in event_path.read_text(encoding="utf-8").splitlines()]
@@ -101,8 +114,10 @@ def run(dataset: Path, output: Path, run_dir: Path, evaluation_report: Path,
     trace_dir = run_dir / "scored-traces"
     trace_dir.mkdir()
     claims_by_case = defaultdict(list)
+    verified_by_id = {row["claim_id"]: row for row in verified}
     for claim in claims:
-        claims_by_case[claim["case_id"]].append(claim["claim_id"])
+        claims_by_case[claim["case_id"]].append({**claim,
+            "independent_verification": verified_by_id[claim["claim_id"]]})
     for plan, verdict in zip(plans, results):
         trace = {"run_id": run_dir.name, "case_id": plan["case_id"],
                  "evidence_source_ids": [ref["source_id"] for ref in plan["evidence_refs_json"]],
@@ -111,7 +126,7 @@ def run(dataset: Path, output: Path, run_dir: Path, evaluation_report: Path,
                  "comparisons": plan["comparisons_json"],
                  "creative_recommendations": plan["creative_recommendations_json"],
                  "agent_guardrails": plan["guardrails"],
-                 "visual_claim_ids": claims_by_case[plan["case_id"]],
+                 "visual_claims": claims_by_case[plan["case_id"]],
                  "evaluator": verdict}
         (trace_dir / f"{plan['case_id']}.json").write_text(
             json.dumps(trace, ensure_ascii=False, separators=(",", ":")) + "\n",

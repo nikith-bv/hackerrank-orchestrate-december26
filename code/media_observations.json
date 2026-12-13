@@ -94,7 +94,7 @@
   },
   "media/hersheys/creme-bars-15s-1419606686685883.mp4": {
     "frames": [
-      {"at_seconds": 0.5, "detail": "A train rider visibly holds a Creme Bar while sitting on the train."},
+      {"at_seconds": 0.5, "detail": "A train rider stands in the aisle holding a wrapped HERSHEY'S bar beside a vertical pole."},
       {"at_seconds": 2.5, "detail": "The rider brings the bar close to her face; the flavor wrapper is not readable."}
     ],
     "review": "Manually inspected extracted frames from the original video."

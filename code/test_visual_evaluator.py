@@ -9,6 +9,30 @@ from reasoning import complete_plan
 
 
 class VisualEvaluatorTests(unittest.TestCase):
+    def test_corrected_hersheys_frame_claim(self):
+        with EvidenceRepository(DATASET) as agent, RawEvaluator(DATASET) as judge:
+            plan = complete_plan(agent.get_case("case_86"), agent.dataset)
+            claim = claims_for_plan(plan, judge._case("case_86"), judge.dataset)[0]
+        self.assertIn("stands in the aisle", claim["visual_hypothesis"])
+        self.assertNotIn("sitting", claim["visual_hypothesis"])
+        self.assertEqual(claim["catalog_attribution"], [])
+
+    def test_samsung_model_identity_comes_from_linked_catalog(self):
+        with EvidenceRepository(DATASET) as agent, RawEvaluator(DATASET) as judge:
+            plan = complete_plan(agent.get_case("case_456"), agent.dataset)
+            data = judge._case("case_456")
+            claim = claims_for_plan(plan, data, judge.dataset)[0]
+            self.assertEqual(claim["catalog_attribution"][0]["model"], "Fold8")
+            self.assertEqual(claim["catalog_attribution"][0]["source_id"], "ad_194")
+            self.assertNotIn("Fold8", claim["visual_hypothesis"])
+            self.assertIn("Quick Share", claim["visual_hypothesis"])
+            for delivery in data["deliveries"]:
+                if delivery["ad_id"] == "ad_194":
+                    delivery["ad"]["ad_copy"] = "Explore file sharing."
+            without_catalog = claims_for_plan(plan, data, judge.dataset)[0]
+            self.assertEqual(without_catalog["catalog_attribution"], [])
+            self.assertIn("Fold8", without_catalog["visual_hypothesis"])
+
     def test_claim_is_bound_to_raw_asset_and_served_window(self):
         with EvidenceRepository(DATASET, "sample_marketing_requests.csv") as agent, \
                 RawEvaluator(DATASET, "sample_marketing_requests.csv") as judge:

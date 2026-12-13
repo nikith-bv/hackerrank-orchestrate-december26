@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -19,9 +20,11 @@ RESULTS = {"verified", "contradicted", "uncertain"}
 
 
 def claim_key(asset_sha256: str, source_id: str, claim: str,
-              served_window_ms: list[int] | None, crop: str | None) -> str:
+              served_window_ms: list[int] | None, crop: str | None,
+              visual_hypothesis: str | None = None) -> str:
     basis = {"asset_sha256": asset_sha256, "source_id": source_id,
-             "claim": claim, "served_window_ms": served_window_ms, "crop": crop}
+             "claim": claim, "served_window_ms": served_window_ms, "crop": crop,
+             "visual_hypothesis": visual_hypothesis or claim}
     return hashlib.sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True,
                                      separators=(",", ":")).encode("utf-8")).hexdigest()
 
@@ -39,6 +42,16 @@ def visual_claim(rec: dict, data: dict, dataset: Path) -> dict | None:
         claim = rec.get("reference")
     if not isinstance(claim, str) or not claim.strip():
         return None
+    # A model name in the linked raw ad copy establishes catalog identity. The
+    # visual API still has to verify the rest of the claim against actual pixels.
+    catalog_models = sorted({token for token in re.findall(
+        r"\b[A-Za-z][A-Za-z0-9-]*\d+[A-Za-z0-9-]*\b", claim)
+        if re.search(rf"\b{re.escape(token)}\b", ad["ad_copy"], re.I)})
+    visual_hypothesis = claim
+    for token in catalog_models:
+        visual_hypothesis = re.sub(rf"\b{re.escape(token)}\b", "", visual_hypothesis,
+                                   count=1, flags=re.I)
+    visual_hypothesis = re.sub(r"\s+", " ", visual_hypothesis).strip()
     path = dataset / ad["media_path"]
     if not path.is_file():
         return None
@@ -49,11 +62,15 @@ def visual_claim(rec: dict, data: dict, dataset: Path) -> dict | None:
     digest = asset_hash(path)
     related = ([segment["delivery_id"]] if segment else
                [d["delivery_id"] for d in deliveries if d["ad_id"] == ad["ad_id"]])
-    return {"claim_id": claim_key(digest, source_id, claim, window, crop),
+    return {"claim_id": claim_key(digest, source_id, claim, window, crop,
+                                  visual_hypothesis),
             "case_id": data["request"]["case_id"], "asset_sha256": digest,
             "media_path": ad["media_path"], "ad_variant_id": ad["ad_id"],
             "delivery_ids": related, "source_id": source_id,
-            "served_window_ms": window, "crop": crop, "claim": claim}
+            "served_window_ms": window, "crop": crop, "claim": claim,
+            "visual_hypothesis": visual_hypothesis,
+            "catalog_attribution": [{"model": token, "source_id": ad["ad_id"],
+                                     "ad_copy": ad["ad_copy"]} for token in catalog_models]}
 
 
 def claims_for_plan(plan: dict, data: dict, dataset: Path) -> list[dict]:
@@ -77,11 +94,17 @@ def _parse_answer(answer: str) -> dict[str, dict]:
 
 def _question(claims: list[dict]) -> str:
     items = [{"claim_id": c["claim_id"], "claim": c["claim"],
+              "visual_hypothesis": c["visual_hypothesis"],
+              "catalog_attribution": c["catalog_attribution"],
               "served_window_seconds": ([round(v / 1000, 3) for v in c["served_window_ms"]]
                                         if c["served_window_ms"] else None),
               "crop": c["crop"]} for c in claims]
-    return ("Verify each claim against the actual pixels of this media. Do not use filenames or "
-            "assume a claim is true. For video, inspect the specified served window and give a "
+    return ("Verify each visual_hypothesis against the actual pixels of this media. "
+            "A product model in catalog_attribution is independently linked to this asset "
+            "by its raw ad record; it supports product identity but does not prove that any "
+            "screen, action, or label appears in the video. Do not use filenames or assume "
+            "the visual_hypothesis is true. If visible evidence contradicts the catalog model, "
+            "report contradicted. For video, inspect the specified served window and give a "
             "source-video timestamp inside it; for images, describe the visible region and any "
             "legible text. A crop claim may require comparing the full image with the specified "
             "crop. Choose 'verified' only if clearly supported, 'contradicted' if clearly false, "
