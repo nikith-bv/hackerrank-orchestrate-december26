@@ -1,0 +1,159 @@
+{
+  "media/chagee/tiramisu-teas-1-1714832280077078-01.jpg": {
+    "detail": "One Da Hong Pao oolong tiramisu milk tea cup appears in the central product photo.",
+    "review": "Manually inspected supplied image."
+  },
+  "media/chagee/tiramisu-teas-1-1714832280077078-02.jpg": {
+    "detail": "Two matcha tiramisu tea cups appear together in the central product photo.",
+    "review": "Manually inspected supplied image."
+  },
+  "media/amul/nashik-scooping-parlour-1931441694681199.jpg": {
+    "detail": "The full image shows a Waluj Mahanagar, Sambhajinagar address below the storefront; the address is outside the top 76% crop.",
+    "review": "Manually inspected supplied image."
+  },
+  "media/amul/parbhani-parlour-1705825387657865.jpg": {
+    "detail": "The storefront still names Vidya Nagar, Nandkheda Road, Parbhani, Maharashtra below the parlour.",
+    "review": "Manually inspected supplied image."
+  },
+  "media/apple/android-trade-in-1059952120380116.jpg": {
+    "detail": "A dark black iPhone is shown front and back against a white background.",
+    "review": "Manually inspected supplied image."
+  },
+  "media/apple/iphone-trade-in-1446205074020714.jpg": {
+    "detail": "A light silver iPhone is shown front and back against a white background.",
+    "review": "Manually inspected supplied image."
+  },
+  "media/att/bring-your-phone-still-1448495016928983.jpg": {
+    "detail": "The still visibly advertises AT&T unlimited starting at $25 per line for four lines and shows four phones.",
+    "review": "Manually inspected supplied image."
+  },
+  "media/nike/air-monarch-on-and-off-field-1362780035846833.jpg": {
+    "detail": "A white Air Monarch IV shoe with a contrasting dark Swoosh appears on a plain background.",
+    "review": "Manually inspected supplied image."
+  },
+  "media/nike/air-monarch-work-3422506447952881.jpg": {
+    "detail": "A black Air Monarch IV shoe with a black Swoosh appears on a plain background.",
+    "review": "Manually inspected supplied image."
+  },
+  "media/postman/api-platform-finserv-guide-4126846444292440.jpg": {
+    "detail": "The guide cover says Platform Engineering for Financial Services.",
+    "review": "Manually inspected supplied image."
+  },
+  "media/postman/api-platform-guide-908447204974668.jpg": {
+    "detail": "The guide cover says API Platform Engineering and does not carry a Financial Services label.",
+    "review": "Manually inspected supplied image."
+  },
+  "media/att/bring-your-phone-video-1001434886017838.mp4": {
+    "frames": [
+      {"at_seconds": 2.0, "detail": "The blue card reads Same phones. New plan., with no price shown."},
+      {"at_seconds": 8.0, "detail": "The screen states AT&T unlimited starting at $25 per line beside phones."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/cadbury/secret-santa-jeff-6s-1654608049659933.mp4": {
+    "frames": [
+      {"at_seconds": 0.5, "detail": "The Secret Santa postal-service booth is visible at the opening."},
+      {"at_seconds": 3.5, "detail": "A person at the booth holds a Send a free gift secretly placard."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/cadbury/secret-santa-shushing-santa-10s-4489686971290814.mp4": {
+    "frames": [
+      {"at_seconds": 0.5, "detail": "The opening card says Send a free gift secretly to someone special."},
+      {"at_seconds": 4.5, "detail": "A cartoon Santa appears under the same gift message."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/cursor/demo-first-review-1533986461599660.mp4": {
+    "frames": [
+      {"at_seconds": 0.5, "detail": "A presenter speaks while seated at an open laptop."},
+      {"at_seconds": 2.5, "detail": "The presenter and open laptop remain in the work-session shot."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/cursor/review-agent-work-faster-1594766782215046.mp4": {
+    "frames": [
+      {"at_seconds": 0.5, "detail": "A presenter in a green sweater speaks with no laptop in frame."},
+      {"at_seconds": 2.5, "detail": "The green-sweater discussion continues without a laptop visible."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/github/automate-release-notes-1123269653856922.mp4": {
+    "frames": [
+      {"at_seconds": 3.0, "detail": "The Copilot automation setup screen is shown."},
+      {"at_seconds": 11.0, "detail": "A generated release-notes draft with a Highlights section is visible."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/github/one-patch-every-repo-1029248403561261.mp4": {
+    "frames": [
+      {"at_seconds": 1.0, "detail": "The screen opens with A single change, scaled across the stack over a GitHub interface."},
+      {"at_seconds": 7.0, "detail": "The interface shows a prompt about adding saved views to a release dashboard."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/hersheys/creme-bars-15s-1419606686685883.mp4": {
+    "frames": [
+      {"at_seconds": 0.5, "detail": "A train rider visibly holds a Creme Bar while sitting on the train."},
+      {"at_seconds": 2.5, "detail": "The rider brings the bar close to her face; the flavor wrapper is not readable."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/hersheys/creme-bars-6s-1071196952278470.mp4": {
+    "frames": [
+      {"at_seconds": 0.5, "detail": "The Salted Caramel Creme wrapper is readable in the opening second."},
+      {"at_seconds": 2.5, "detail": "A second Affogato wrapper appears later."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/jbl/soundgear-sisters-getaway-1148597707925628.mp4": {
+    "frames": [
+      {"at_seconds": 1.0, "detail": "A person moves through an indoor area in the opening."},
+      {"at_seconds": 34.0, "detail": "The later outdoor running scene shows people meeting on a road."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/jbl/soundgear-sisters-training-1022795287549995.mp4": {
+    "frames": [
+      {"at_seconds": 1.0, "detail": "A runner faces the camera outdoors with a training-camp caption."},
+      {"at_seconds": 34.0, "detail": "A side-on close view shows a blue open-ear clip on the runner's ear."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/samsung/fold8-keep-group-chats-1127073049896464.mp4": {
+    "frames": [
+      {"at_seconds": 1.0, "detail": "A cast-led scene opens with the Samsung presents title."},
+      {"at_seconds": 10.0, "detail": "A person holds a foldable phone while speaking on a sofa."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/samsung/fold8-quick-share-2640137879781161.mp4": {
+    "frames": [
+      {"at_seconds": 1.0, "detail": "A cast-led scene opens with the Samsung presents title."},
+      {"at_seconds": 10.0, "detail": "The Fold8 screen is shown with Quick Share explicitly labeled."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/starbucks/scheduled-pickup-1094349916323568.mp4": {
+    "frames": [
+      {"at_seconds": 0.5, "detail": "The opening shows a customer with a drink under the Coffee break? line."},
+      {"at_seconds": 3.5, "detail": "A phone shot carries the Order ahead in the app line."},
+      {"at_seconds": 5.0, "detail": "A working pickup-time selector appears on screen under Pick the time that works for you."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/stripe/share-a-payment-link-1683921193299585.mp4": {
+    "frames": [
+      {"at_seconds": 21.5, "detail": "A checkout capture with payment-method fields is on screen."},
+      {"at_seconds": 24.0, "detail": "The checkout capture continues with payment choices visible."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  },
+  "media/stripe/get-paid-without-code-956203527035969.mp4": {
+    "frames": [
+      {"at_seconds": 21.0, "detail": "A purple title card reads Start selling in minutes with payment links."},
+      {"at_seconds": 23.0, "detail": "The purple Payment Links title card remains readable."}
+    ],
+    "review": "Manually inspected extracted frames from the original video."
+  }
+}
